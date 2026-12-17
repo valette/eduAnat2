@@ -29,6 +29,15 @@ npm install
 npm run build
 ```
 
+(Release bundles with the silent shim: `npm run qooxdoo:release && npm run tauri build`.)
+
+### Porting notes ###
+EduAnat2's desktop shell is Tauri v2 (it was ported from Electron). The frontend
+runs unmodified in the system webview behind a browser shim that emulates the
+Electron renderer API. See [docs/ELECTRON-TO-TAURI.md](docs/ELECTRON-TO-TAURI.md)
+for the architecture, build chains and a recipe for porting other desk-ui apps
+from Electron to Tauri.
+
 ### License ###
 
 CeCILL-B (BSD-compatible), if you use this code for academic purposes, please cite this article:
