@@ -91,6 +91,449 @@
     }
   })();
 
+  /* --------------------------- WebGL availability probe (debug aid) */
+  // desk-ui renders the anatomy slices through three.js, i.e. an actual
+  // WebGL context.  Electron/Chromium ships a software WebGL fallback;
+  // WebKitGTK does not, so on GPU-less machines the viewport goes black
+  // with no error.  Log what the webview can actually create.
+  (function () {
+    function noop() {}
+    function probe() {
+      try {
+        tauriInvoke("log_console", {
+          level: "info",
+          message: "[probe] UA: " + (navigator.userAgent || "(unknown)")
+        }, noop, noop);
+        var canvas = document.createElement("canvas");
+        var names = ["webgl2", "webgl", "experimental-webgl"];
+        for (var i = 0; i < names.length; i++) {
+          try {
+            var gl = canvas.getContext(names[i]);
+            if (gl) {
+              var dbg = gl.getExtension("WEBGL_debug_renderer_info");
+              var renderer = "use inspector";
+              var vendor = "";
+              if (dbg && gl.getParameter) {
+                try {
+                  vendor += gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+                  renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+                } catch (e) {}
+              }
+              tauriInvoke("log_console", {
+                level: "info",
+                message: "[probe] WebGL context '" + names[i] + "' OK (vendor=" +
+                  vendor + ", renderer=" + renderer + ")"
+              }, noop, noop);
+              return;
+            }
+          } catch (e) {}
+        }
+        tauriInvoke("log_console", {
+          level: "error",
+          message: "[probe] WebGL context creation FAILED: webgl2/webgl/experimental-webgl all returned null"
+        }, noop, noop);
+      } catch (e) {
+        tauriInvoke("log_console", {
+          level: "error",
+          message: "[probe] WebGL probe threw: " + e
+        }, noop, noop);
+      }
+    }
+    if (typeof document !== "undefined") {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", probe);
+      } else {
+        probe();
+      }
+    }
+  })();
+
+  /* ------ float-texture upload probe (debug aid) -------------------------- */
+  // The black-volume hypothesis: desk-ui uploads every anatomy slice as a
+  // FloatType / LuminanceFormat DataTexture (desk/MPR/Slice.js) and three.js
+  // r172 uploads DataTexture via texStorage2D passing the internal format
+  // through unchanged -- gl.LUMINANCE, which is NOT a sized format and is
+  // rejected by WebGL2 texStorage2D (INVALID_ENUM) in strict implementations
+  // like WebKitGTK.  Chromium/ANGLE tolerates the legacy format, so the same
+  // Electron app worked.  Secondary suspect: linearFilter:true sets LINEAR
+  // filtering, and WebGL2 forbids linear filtering of 32-bit float textures.
+  // This probe replicates the exact upload calls on a tiny canvas, draws the
+  // texture through the same .x-sampling shader desk-ui uses, and reads the
+  // framebuffer back, so "upload rejected" vs "uploaded but not filterable"
+  // vs "works" are distinguishable from the log alone.
+  (function () {
+    function noop() {}
+    function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
+
+    function probe() {
+      var canvas;
+      try { canvas = document.createElement("canvas"); } catch (e) { return; }
+      canvas.width = 8; canvas.height = 8;
+      var gl;
+      try { gl = canvas.getContext("webgl2"); } catch (e) {}
+      if (!gl) { log("[texprobe] webgl2 unavailable, skipping"); return; }
+
+      var N = 8;
+      var data = new Float32Array(N * N);
+      for (var i = 0; i < data.length; i++) data[i] = i / (data.length - 1);
+
+      function errName(c) {
+        if (c === 0) return "OK";
+        if (c === 0x0500) return "INVALID_ENUM";
+        if (c === 0x0501) return "INVALID_VALUE";
+        if (c === 0x0502) return "INVALID_OPERATION";
+        return "0x" + c.toString(16);
+      }
+      function clearErrs() { while (gl.getError() !== gl.NO_ERROR) {} }
+      function errs() {
+        var out = [];
+        var e;
+        while ((e = gl.getError()) !== gl.NO_ERROR) out.push(errName(e));
+        return out.length ? out.join(",") : "OK";
+      }
+
+      function compile(type, src) {
+        var s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      }
+      var prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, [
+        "attribute vec2 aPos;",
+        "varying vec2 vUv;",
+        "void main(){ vUv = vec2(aPos.x*0.5+0.5, aPos.y*0.5+0.5); gl_Position = vec4(aPos,0.0,1.0); }"
+      ].join("\n")));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, [
+        "precision highp float;",
+        "uniform sampler2D t;",
+        "varying vec2 vUv;",
+        // same .x sample as desk/MPR/Slice FRAGMENTSHADERFLOATSLICER
+        "void main(){ gl_FragColor = vec4(texture2D(t, vUv).x); }"
+      ].join("\n")));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+      gl.uniform1i(gl.getUniformLocation(prog, "t"), 0);
+      var buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      var aPos = gl.getAttribLocation(prog, "aPos");
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+      function readBack() {
+        var px = new Uint8Array(N * N * 4);
+        gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        var non = 0, mx = 0, sum = 0;
+        for (var p = 0; p < N * N * 4; p += 4) { var v = px[p]; if (v) non++; if (v > mx) mx = v; sum += v; }
+        return non + "/" + (N * N) + " nonblack, max=" + mx + ", mean=" + (sum / (N * N)).toFixed(1);
+      }
+
+      function makeTex(filt) {
+        var t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return t;
+      }
+
+      function run(name, setup) {
+        clearErrs();
+        setup(makeTex(gl.LINEAR));
+        var uploadErr = errs();
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        var drawErr = errs();
+        var px = "readback threw";
+        try { px = readBack(); } catch (e) { px = "readback threw " + e; }
+        log("[texprobe] " + name + " | upload=" + uploadErr + " draw=" + drawErr + " | " + px);
+      }
+
+      // A : exact three.js r172 DataTexture path (texStorage2D + LUMINANCE)
+      run("A  texStorage2D(LUMINANCE,FLOAT)", function (t) {
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.LUMINANCE, N, N);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.LUMINANCE, gl.FLOAT, data);
+      });
+      // B : WebGL1-style texImage2D + LUMINANCE (allowed in WebGL2?)
+      run("B  texImage2D(LUMINANCE,FLOAT)", function (t) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, N, N, 0, gl.LUMINANCE, gl.FLOAT, data);
+      });
+      // C : RED/R32F (sized!) with LINEAR filter -> sized, but R32F is not
+      // filterable in WebGL2 (invalid combination -> incomplete texture)
+      run("C  texStorage2D(R32F) LINEAR", function (t) {
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, N, N);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.FLOAT, data);
+      });
+      // D : RED/R32F with NEAREST filter -> the fully compliant 32-bit path
+      run("D  texStorage2D(R32F) NEAREST", function (t) {
+        var tt = makeTex(gl.NEAREST);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, N, N);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.FLOAT, data);
+      });
+      // E : half-float RED/R16F keeps linear filtering (WebGL2 filterable)
+      run("E  texStorage2D(R16F) LINEAR", function (t) {
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, N, N);
+        var half = new Uint16Array(N * N);
+        var f32s = new Float32Array(1), u32s = new Uint32Array(f32s.buffer);
+        function h(x) {
+          f32s[0] = x; var u = u32s[0];
+          var sign = (u >>> 16) & 0x8000;
+          var exp = (u >>> 23) & 0xff;
+          var mant = u & 0x7fffff;
+          if (exp === 0xff) return sign | 0x7c00 | (mant ? 0x200 : 0);
+          exp = exp - 127 + 15;
+          if (exp >= 0x1f) return sign | 0x7c00;
+          if (exp <= 0) { if (exp < -10) return sign; mant |= 0x800000; return sign | (mant >>> (14 - exp)); }
+          return sign | (exp << 10) | (mant >> 13);
+        }
+        for (var k = 0; k < half.length; k++) half[k] = h(data[k]);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.HALF_FLOAT, half);
+      });
+      // F : same as E but feeding the raw Float32Array (no CPU conversion) -
+      //      WebGL2 spec allows float->half conversion at upload time; some
+      //      implementations accept it.  If this works, the fix is a one-line
+      //      internal-format change and three.js needs no data rewriting.
+      run("F  texStorage2D(R16F) LINEAR rawF32", function (t) {
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, N, N);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RED, gl.HALF_FLOAT, data);
+      });
+
+      // also probe WebGL1 float extensions (fallback viability)
+      try {
+        var c1 = document.createElement("canvas");
+        var g1 = c1.getContext("webgl") || c1.getContext("experimental-webgl");
+        if (g1) {
+          var n1 = g1.getExtension("OES_texture_float") ? "yes" : "no";
+          var n2 = g1.getExtension("OES_texture_float_linear") ? "yes" : "no";
+          log("[texprobe] webgl1: OES_texture_float=" + n1 + " OES_texture_float_linear=" + n2);
+        } else {
+          log("[texprobe] webgl1 unavailable");
+        }
+      } catch (e) {}
+    }
+
+    if (typeof document !== "undefined") {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", probe);
+      } else {
+        probe();
+      }
+    }
+  })();
+
+  /* ---------------------- render self-check (debug aid) ------------------ */
+  // desk-ui uploads every anatomy slice as a FloatType LuminanceFormat
+  // texture (data = raw voxel Float32Array) and decodes it in the fragment
+  // shader, then applies the LUT.  WebKitGTK and Chromium can diverge on
+  // float-texture support and filterability, which turns the volume view
+  // black while `getContext('webgl2')` itself still succeeds.  This hook
+  // wraps the three.js renderer and, once a frame actually draws something,
+  // reads the framebuffer back and logs what painted -- so "nothing drawn"
+  // and "drawn but black" are distinguishable from logs alone.
+  (function () {
+    function noop() {}
+    function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
+    function err(m) { try { tauriInvoke("log_console", { level: "error", message: m }, noop, noop); } catch (e) {} }
+
+    // jsdom (shim-check) has window+timers but no AppleWebKit UA; skip there
+    if (typeof window === "undefined" || typeof navigator === "undefined") return;
+    if (!/AppleWebKit/.test(navigator.userAgent || "")) return;
+
+    function hookRenderer(proto) {
+      if (!proto || proto.__eduAnatRenderHooked) return;
+      proto.__eduAnatRenderHooked = true;
+      var orig = proto.render;
+      var samples = 0;
+      var lastKey = "";
+      var lastSampleAt = 0;
+      proto.render = function (scene, camera) {
+        var out;
+        try { out = orig.apply(this, arguments); } catch (e) { err("[render] render threw: " + e); }
+        try {
+          var now = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+          var info = this.info;
+          // log any sampled frame (even zero-draw) so "nothing drawn" and
+          // "drawn but black" are distinguishable; calls= is part of the line
+          if (samples < 60 && now - lastSampleAt > 2500) {
+            lastSampleAt = now;
+            var gl = this.getContext ? this.getContext() : null;
+            if (gl && gl.drawingBufferWidth > 64 && gl.drawingBufferHeight > 64) {
+              var w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+              var px = new Uint8Array(w * h * 4);
+              gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+              var n = 0, sumL = 0, black = 0, white = 0, diff = 0, mn = 255, mx = 0;
+              for (var y = 0; y < h; y += 8) {
+                for (var x = 0; x < w; x += 8) {
+                  var i = (y * w + x) * 4;
+                  var r = px[i], g = px[i + 1], b = px[i + 2];
+                  var lum = (r + g + b) / 3;
+                  n++; sumL += lum;
+                  if (r + g + b === 0) black++;
+                  else if (r === 255 && g === 255 && b === 255) white++;
+                  diff += Math.abs(r - g) + Math.abs(g - b);
+                  if (lum < mn) mn = lum;
+                  if (lum > mx) mx = lum;
+                }
+              }
+              var key = Math.round(sumL / n) + "/" + Math.round(mx);
+              if (key !== lastKey) {
+                lastKey = key;
+                samples++;
+                var gerr = "noerror";
+                try { gerr = (gl.getError() === 0) ? "noerror" : "GLError=" + gl.getError(); } catch (e) {}
+                log("[render] frame " + w + "x" + h +
+                  " meanLum=" + (sumL / n).toFixed(1) +
+                  " min=" + Math.round(mn) + " max=" + Math.round(mx) +
+                  " black=" + black + "/" + n +
+                  " white=" + white + "/" + n +
+                  " color=" + Math.round(diff / n) +
+                  " calls=" + (info && info.render ? info.render.calls : 0) +
+                  " tris=" + (info && info.render ? info.render.triangles : 0) +
+                  " tex=" + (info && info.memory ? info.memory.textures : 0) + " " + gerr);
+              }
+            }
+          }
+        } catch (e) {
+          err("[render] readback threw: " + e);
+        }
+        return out;
+      };
+    }
+
+    var tries = 0;
+    var timer = setInterval(function () {
+      try {
+        if (!window.THREE || !THREE.WebGLRenderer) {
+          if (++tries > 120) clearInterval(timer);   /* give up after ~30s */
+          return;
+        }
+        hookRenderer(THREE.WebGLRenderer.prototype);
+        if (THREE.WebGL1Renderer && THREE.WebGL1Renderer.prototype) {
+          hookRenderer(THREE.WebGL1Renderer.prototype);
+        }
+        clearInterval(timer);
+        log("[render] three.js r" + (THREE.REVISION || "?") + " render hook installed");
+      } catch (e) {}
+    }, 250);
+  })();
+
+  /* ------------------- WebGL2 float-slice texture compat ----------------- */
+  // desk/MPR/Slice.js creates each MPR slice texture empty and then mutates
+  // it in place (Slice.js:121-131): filters -> type=FloatType ->
+  // format=LuminanceFormat.  Under WebGL2 LUMINANCE is NOT a sized internal
+  // format, so three.js r172's texStorage2D(LUMINANCE) is rejected with
+  // INVALID_ENUM and the texture never uploads => black slices while geometry
+  // still renders.  Chromium/ANGLE tolerated the legacy format (Electron
+  // worked); WebKitGTK follows the spec.  Probe verdict on this machine:
+  //   A LUMINANCE texStorage2D        -> INVALID_ENUM  (never uploaded)
+  //   C R32F + LINEAR (filterable?)   -> uploaded but samples BLACK
+  //   D R32F + NEAREST                -> 63/64 nonblack  <-- use this
+  //   E R16F + LINEAR (half-float)    -> 63/64 nonblack  (needs f32->f16)
+  // So: remap LuminanceFormat -> RedFormat (R32F) and clamp float textures to
+  // NearestFilter -- drop linear interpolation for now (user decision), keep
+  // the raw Float32Array untouched.  Property accessors, not a constructor
+  // hook, because every relevant field is assigned after construction.
+  (function () {
+    function noop() {}
+    function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
+
+    // only the real webview matters (jsdom in shim-check has no WebKit UA)
+    if (typeof window === "undefined" || typeof navigator === "undefined") return;
+    if (!/AppleWebKit/.test(navigator.userAgent || "")) return;
+
+    function hasWebGL2() {
+      try {
+        var c = document.createElement("canvas");
+        return !!(c.getContext("webgl2"));
+      } catch (e) { return false; }
+    }
+
+    var tries = 0;
+    var timer = setInterval(function () {
+      try {
+        if (!window.THREE || !THREE.DataTexture) {
+          if (++tries > 200) clearInterval(timer);   // give up after ~50s
+          return;
+        }
+        if (!hasWebGL2()) { clearInterval(timer); return; }  // WebGL1: leave untouched
+        patchDataTexture(THREE.DataTexture.prototype, THREE);
+        clearInterval(timer);
+        log("[dtex] float-slice DataTexture remap installed (Luminance->Red/R32F, Float->NEAREST)");
+      } catch (e) {}
+    }, 250);
+
+    function patchDataTexture(proto, THREE) {
+      if (proto.__eduAnatDtexPatched) return;
+      proto.__eduAnatDtexPatched = true;
+
+      var FLOAT = THREE.FloatType;
+      var LUM = THREE.LuminanceFormat;
+      var RED = THREE.RedFormat;
+      var NEAREST = THREE.NearestFilter;
+      var LINEAR = THREE.LinearFilter;
+      var logsLeft = 3;
+
+      function note(t, why) {
+        if (logsLeft > 0) {
+          logsLeft--;
+          log("[dtex] remapped texture: " + why + " (id=" + (t.id !== undefined ? t.id : "?") + ")");
+        }
+      }
+
+      // format: LuminanceFormat has no sized WebGL2 internal format -> RedFormat
+      Object.defineProperty(proto, "format", {
+        configurable: true,
+        get: function () {
+          return this._evolFmt !== undefined ? this._evolFmt : THREE.RGBAFormat;
+        },
+        set: function (v) {
+          if (v === LUM) { this._evolFmt = RED; note(this, "Luminance->Red"); return; }
+          this._evolFmt = v;
+        }
+      });
+
+      // minFilter / magFilter: R32F is not filterable in WebGL2, so LINEAR on a
+      // float texture samples black; clamp float textures to NEAREST.
+      Object.defineProperty(proto, "minFilter", {
+        configurable: true,
+        get: function () {
+          return this._evolMin !== undefined ? this._evolMin : LINEAR;
+        },
+        set: function (v) {
+          if (this._evolTyp === FLOAT) v = NEAREST;
+          this._evolMin = v;
+        }
+      });
+      Object.defineProperty(proto, "magFilter", {
+        configurable: true,
+        get: function () {
+          return this._evolMag !== undefined ? this._evolMag : LINEAR;
+        },
+        set: function (v) {
+          if (this._evolTyp === FLOAT) v = NEAREST;
+          this._evolMag = v;
+        }
+      });
+
+      // type: track FloatType and clamp filters retroactively, since desk-ui
+      // assigns filters *before* type (Slice.js:124-125).
+      Object.defineProperty(proto, "type", {
+        configurable: true,
+        get: function () {
+          return this._evolTyp !== undefined ? this._evolTyp : THREE.UnsignedByteType;
+        },
+        set: function (v) {
+          this._evolTyp = v;
+          if (v === FLOAT) {
+            if (this._evolMin !== NEAREST) { this._evolMin = NEAREST; note(this, "Filter->NEAREST"); }
+            if (this._evolMag !== NEAREST) { this._evolMag = NEAREST; note(this, "Filter->NEAREST"); }
+          }
+        }
+      });
+    }
+  })();
+
   /* ------------------------------------------------------ path / URL tools */
   function isAbsolutePath(p) {
     if (typeof p !== "string") return false;
@@ -132,7 +575,27 @@
       e.path = p;
       throw e;
     }
-    return new Uint8Array(req.response);
+    var out = new Uint8Array(req.response);
+    /* ---- debug aid: log binary reads (name, size, 2x32-bit hash) ---- */
+    try {
+      if (out && out.length >= 1024) {
+        var fname = String(p).split(/[\\/]/).pop();
+        // full-length rolling hash; cheap enough for the volume/mesh loads
+        var h1 = 0x9E3779B9, h2 = 0x85EBCA77;
+        for (var hi = 0; hi < out.length; hi++) {
+          h1 = Math.imul(h1 ^ out[hi], 2654435761);
+          h2 = Math.imul(h2 ^ out[hi], 1597334677);
+        }
+        h1 = (h1 ^ (h1 >>> 13)) >>> 0;
+        h2 = (h2 ^ (h2 >>> 13)) >>> 0;
+        tauriInvoke("log_console", {
+          level: "info",
+          message: "[fs] read '" + fname + "' " + out.length + " bytes hash=" +
+            ("00000000" + h1.toString(16)).slice(-8) + ("00000000" + h2.toString(16)).slice(-8)
+        }, function () {}, function () {});
+      }
+    } catch (e) {}
+    return out;
   }
 
   registry["fs"] = {
