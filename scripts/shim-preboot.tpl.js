@@ -23,6 +23,74 @@
     }
   }
 
+  /* --------------------------------------- console -> shell (debug aid) */
+  // WebKitGTK swallows console output, so forward every `console.*` call to
+  // the Rust `log_console` command (printed on the shell's stderr).  The
+  // native methods are captured through `bind` so the shim's own stubs keep
+  // working, and failures are never re-logged (which would recurse).
+  (function () {
+    var levels = ["log", "info", "warn", "error", "debug", "trace"];
+    var native = {};
+    var i;
+    for (i = 0; i < levels.length; i++) {
+      var lv = levels[i];
+      if (typeof console !== "undefined" && typeof console[lv] === "function") {
+        native[lv] = Function.prototype.bind.call(console[lv], console);
+      }
+    }
+    function stringifyArg(a) {
+      if (typeof a === "string") return a;
+      if (typeof a === "undefined") return "undefined";
+      if (a === null) return "null";
+      try {
+        return JSON.stringify(a);
+      } catch (e) {
+        return String(a);
+      }
+    }
+    function forward(lv) {
+      return function () {
+        var args = Array.prototype.slice.call(arguments);
+        var keep = native[lv];
+        if (keep) { try { keep.apply(console, arguments); } catch (e) {} }
+        var msg = "";
+        try {
+          msg = args.map(stringifyArg).join(" ");
+        } catch (e) {
+          msg = String(args);
+        }
+        try {
+          tauriInvoke("log_console", { level: lv, message: msg }, function () {}, function () {});
+        } catch (e) {}
+      };
+    }
+    for (i = 0; i < levels.length; i++) {
+      try { console[levels[i]] = forward(levels[i]); } catch (e) {}
+    }
+  })();
+
+  /* --------------------- uncaught errors / rejections -> shell (debug aid) */
+  (function () {
+    function noop() {}
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("error", function (ev) {
+        var m = "(unknown)";
+        try { m = ev ? (ev.message || String(ev)) : "(unknown)"; } catch (e) {}
+        var at = "";
+        try { if (ev && ev.filename) at = " at " + ev.filename + ":" + (ev.lineno || 0); } catch (e) {}
+        tauriInvoke("log_console", { level: "error", message: "[uncaught] " + m + at }, noop, noop);
+      });
+      window.addEventListener("unhandledrejection", function (ev) {
+        var r = "(unknown)";
+        try {
+          var reason = ev && ev.reason;
+          r = reason && (reason.stack || reason.message) || (reason ? String(reason) : "(no reason)");
+        } catch (e) {}
+        tauriInvoke("log_console", { level: "error", message: "[unhandledrejection] " + r }, noop, noop);
+      });
+    }
+  })();
+
   /* ------------------------------------------------------ path / URL tools */
   function isAbsolutePath(p) {
     if (typeof p !== "string") return false;

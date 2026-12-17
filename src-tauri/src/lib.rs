@@ -70,8 +70,12 @@ fn qx_ready(app: tauri::AppHandle) {
 
 /// Electron `dialog.showOpenDialog` equivalent.
 /// Returns `null` when canceled, otherwise the selected paths.
+///
+/// Must be `async`: Tauri runs sync commands on the main thread, where the
+/// dialog plugin's `blocking_*` pickers deadlock (the callback-based picker
+/// needs the GTK/wry event loop to make progress).
 #[tauri::command]
-fn show_open_dialog(
+async fn show_open_dialog(
     app: tauri::AppHandle,
     title: Option<String>,
     filters: Option<Vec<DialogFilter>>,
@@ -88,8 +92,10 @@ fn show_open_dialog(
 
 /// Electron `dialog.showSaveDialog` equivalent.
 /// Returns `null` when canceled, otherwise the chosen path.
+///
+/// `async` for the same main-thread deadlock reason as `show_open_dialog`.
 #[tauri::command]
-fn show_save_dialog(
+async fn show_save_dialog(
     app: tauri::AppHandle,
     title: Option<String>,
     default_path: Option<String>,
@@ -114,8 +120,9 @@ struct MessageDialogReply {
     response: u32,
 }
 
+/// `async` for the same main-thread deadlock reason as `show_open_dialog`.
 #[tauri::command]
-fn show_message_box(
+async fn show_message_box(
     app: tauri::AppHandle,
     title: Option<String>,
     message: Option<String>,
@@ -143,19 +150,34 @@ fn show_message_box(
     MessageDialogReply { response }
 }
 
-/// Electron `fs.writeFile` equivalent: the shim sends base64-encoded bytes.
+/// Forwards browser `console.*` output from the preboot shim so webview
+/// log/error messages appear on the shell's stderr (WebKitGTK swallows them).
+/// Used for diagnosing runtime issues such as the black volume renderer.
 #[tauri::command]
-fn write_file(path: String, data: String) -> Result<(), String> {
+fn log_console(level: String, message: String) {
+    eprintln!("[webview:{level}] {message}");
+}
+
+/// Electron `fs.writeFile` equivalent: the shim sends base64-encoded bytes.///
+/// Runs the disk IO on a blocking pool thread so volume-sized saves don't
+/// freeze the UI thread.
+#[tauri::command]
+async fn write_file(path: String, data: String) -> Result<(), String> {
     let bytes = BASE64
         .decode(data.as_bytes())
         .map_err(|e| format!("invalid base64 payload: {e}"))?;
-    let target = std::path::Path::new(&path);
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {parent:?}: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = std::path::Path::new(&path);
+        if let Some(parent) = target.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create {parent:?}: {e}"))?;
+            }
         }
-    }
-    std::fs::write(target, bytes).map_err(|e| format!("cannot write {path}: {e}"))
+        std::fs::write(target, bytes).map_err(|e| format!("cannot write {path}: {e}"))
+    })
+    .await
+    .map_err(|e| format!("write task failed: {e}"))?
 }
 
 fn evol_responder(status: StatusCode, ctype: &str, body: Vec<u8>) -> Response<Vec<u8>> {
@@ -287,7 +309,8 @@ pub fn run() {
             show_open_dialog,
             show_save_dialog,
             show_message_box,
-            write_file
+            write_file,
+            log_console
         ])
         .run(tauri::generate_context!())
         .expect("error while running EduAnat2");
