@@ -81,16 +81,27 @@ async function main() {
   if (template.indexOf("__EVOL_DEBUG__") === -1) {
     throw new Error("preboot template missing __EVOL_DEBUG__ token");
   }
-  // Substitute the debug flag (0/1 literal) first, then inject the esbuild
-  // bundle as a JSON string literal.  The __SHIM_APP_BUNDLE__ token appears in
-  // both the file's doc comment and at the injection site, so replace all.
+  if (template.indexOf("__EVOL_APP_VERSION__") === -1) {
+    throw new Error("preboot template missing __EVOL_APP_VERSION__ token");
+  }
+
+  // App version comes from package.json (single source of truth); the shim
+  // carries it so getVersion() needs no fetch of a possibly-missing file.
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+
+  // Substitute the debug flag (0/1 literal) first, then the app version, then
+  // inject the esbuild bundle as a JSON string literal.  The
+  // __SHIM_APP_BUNDLE__ token appears in both the file's doc comment and at
+  // the injection site, so replace all.
   let preboot = template.split("__EVOL_DEBUG__").join(debug ? "1" : "0");
+  preboot = preboot.split("__EVOL_APP_VERSION__").join(JSON.stringify(pkg.version || "?"));
   preboot = preboot.split("__SHIM_APP_BUNDLE__").join(JSON.stringify(appShim));
 
   // Sanity check: the generated preboot must not still contain the tokens, and
   // must be valid enough to pass a quick syntax check with node --check later.
   if (preboot.indexOf("__SHIM_APP_BUNDLE__") !== -1 ||
-      preboot.indexOf("__EVOL_DEBUG__") !== -1) {
+      preboot.indexOf("__EVOL_DEBUG__") !== -1 ||
+      preboot.indexOf("__EVOL_APP_VERSION__") !== -1) {
     throw new Error("failed to substitute tokens into preboot template");
   }
 

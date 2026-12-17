@@ -79,6 +79,15 @@ async function main() {
   }
   ok("registry metadata present with " + mods.length + " modules");
 
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+  if (!win.evolAppVersion) {
+    fail("shim did not stamp evolAppVersion");
+  } else if (win.evolAppVersion !== pkgVersion) {
+    fail("shim evolAppVersion " + win.evolAppVersion + " != package.json " + pkgVersion);
+  } else {
+    ok("shim evolAppVersion equals package.json (" + pkgVersion + ")");
+  }
+
   const expect = [
     "xss", "heap", "kdt", "numeric", "jstat", "d3", "billboard.js",
     "operative", "@xterm/xterm", "@xterm/addon-fit",

@@ -1177,5 +1177,14 @@
   }
 
   window.require = function (id) { return hostRequire(id); };
-  window.__eduAnat2Shim = { version: 2, modules: Object.keys(registry) };
+  // appVersion is stamped from package.json by shim-build.js at generate time,
+  // so the app never has to fetch a possibly-missing dist/package.json.
+  // Keep this name free of the "__" prefix: qooxdoo's transpiler mangles
+  // __-names inside app code (Quircks.getVersion reads window.evolAppVersion).
+  window.evolAppVersion = __EVOL_APP_VERSION__;
+  window.__eduAnat2Shim = {
+    version: 2,
+    appVersion: __EVOL_APP_VERSION__,
+    modules: Object.keys(registry)
+  };
 })();

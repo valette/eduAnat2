@@ -107,6 +107,13 @@ qx.Class.define("eduAnat2.Quircks", {
 		formatFile: "data/format.json",
 		getVersion: async function() {
 
+			// Prefer the version stamped into the shim (always present, no
+			// fetch), then fall back to dist/package.json for non-Tauri
+			// contexts.  The global is deliberately NOT "__"-prefixed:
+			// qooxdoo's transpiler mangles __ names inside app code.
+			try {
+				if (window.evolAppVersion) return String(window.evolAppVersion);
+			} catch (e) {}
 			try {
 				return (await (await fetch('package.json')).json()).version
 			} catch (e) {
