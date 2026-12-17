@@ -1,6 +1,6 @@
-# This workflow will do a clean installation of node dependencies, cache/restore them, build the source code and run tests across different versions of node
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-nodejs-with-github-actions
-
+# Fast frontend-only CI: rebuilds the qooxdoo bundle + require-shim and runs
+# the jsdom boot-check. The full desktop packaging (Linux/macOS/Windows Tauri
+# bundles) lives in build.yml.
 name: Node.js CI
 
 on:
@@ -10,37 +10,23 @@ on:
     branches: [ "master" ]
 
 jobs:
-  build:
-
+  frontend:
     runs-on: ubuntu-latest
 
     strategy:
       matrix:
-        node-version: [16.x]
-        # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
+        node-version: [18.x, 22.x]
 
     steps:
-    - uses: actions/checkout@v3
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v3
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'npm'
-# from https://github.com/actions/virtual-environments/issues/4589#issuecomment-1111584151
-#    - name: Fix GitHub's mess
-#      run: |
-#        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
-#        sudo apt-get update -qq
-#        sudo apt-get install -yqq --allow-downgrades libpcre2-8-0/focal libpcre2-16-0/focal libpcre2-32-0/focal libpcre2-posix2/focal
-      # now this works as usual
-#    - name: Set up dependencies
-#      run: |
-#        sudo dpkg --add-architecture i386
-#        sudo apt-get update -qq
-#        sudo apt-get install -yqq wine-stable
-#        sudo apt-get install rpm
-    - name : Build
-      run: |
-        npm install
-        npm run build
-#    - run: npm test
+      - uses: actions/checkout@v4
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - name: Install npm dependencies
+        run: npm ci
+      - name: Build the qooxdoo frontend (shim + compile + deploy)
+        run: npm run qooxdoo
+      - name: Boot-check the require shim
+        run: node scripts/shim-check.js

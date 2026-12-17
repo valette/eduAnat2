@@ -1,0 +1,28 @@
+# Node dependencies
+node_modules/
+
+# qooxdoo build outputs
+compiled/
+dist/
+
+# qooxdoo package management
+qx_packages/
+qx-lock.json
+
+# local copy of desk-ui extension sources (desk-ui is compiled from node_modules)
+source/ext/
+
+# tauri generated artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# generated frontend shim & build stamp (rebuilt by `npm run qooxdoo`)
+source/resource/eduAnat2/browser-shim/
+source/resource/eduAnat2/buildDate.txt
+
+# release artifacts
+EduAnat2-*
+
+# misc
+*.log
+.DS_Store

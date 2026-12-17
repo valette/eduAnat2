@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Enables the core invoke bridge (window.__TAURI__.core.invoke) used by the preboot shim for the main window.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

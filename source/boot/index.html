@@ -91,6 +91,8 @@ div.loading-visible{
   <p>Chargement, veuillez patienter...</p>
 </div>
   ${preBootJs}
+  <!-- eduAnat2 Tauri shim: installs window.require + builtins before the bundle -->
+  <script src="${resourcePath}eduAnat2/browser-shim/preboot.js"></script>
   <script type="text/javascript" src="${appPath}index.js?nocache=${compileTime}"></script>
 </body>
 </html>

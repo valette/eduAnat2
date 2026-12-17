@@ -9,45 +9,47 @@
     "type": "git",
     "url": "git://github.com/valette/eduAnat2.git"
   },
-  "main": "script.js",
-  "dependencies": {
-    "@electron/remote": "2.1.2"
-  },
+  "main": "index.html",
   "devDependencies": {
     "@qooxdoo/framework": "7.7.2",
+    "@tauri-apps/cli": "^2",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "ace-builds": "^1.36.2",
     "async": "3.2.6",
+    "billboard.js": "^3.11.2",
     "bowser": "2.11.0",
     "chroma-js": "3.1.2",
+    "d3": "^7.9.0",
     "desk-ui": "3.7.0",
-    "electron": "34.0.0",
-    "electron-builder": "25.1.8",
-    "electron-packager": "17.1.2",
+    "esbuild": "^0.28.0",
+    "events": "^3.3.0",
+    "heap": "^0.2.7",
+    "jsdom": "^29.1.1",
+    "jstat": "^1.9.6",
+    "kdt": "^0.1.0",
     "lodash": "4.17.21",
+    "numeric": "^1.2.6",
+    "operative": "^0.4.6",
     "papaya-viewer": "1.0.1455",
     "random-js": "2.1.0",
     "socket.io-client": "4.8.1",
     "three": "0.172.0",
-    "xterm": "5.3.0",
-    "xterm-addon-fit": "^0.8.0"
+    "xss": "^1.0.15"
   },
   "engines": {
-    "node": ">=12.0.0"
+    "node": ">=18.0.0"
   },
   "scripts": {
-    "build": "npm run clean && npm run buildApps",
-    "buildAll": "npm run build && npm run package",
-    "buildApps": "npm run qooxdoo && cp script.js compiled/dist",
+    "build": "npm run clean && npm run buildApps && tauri build",
+    "buildApps": "npm run qooxdoo",
     "clean": "rm -rf compiled && rm -rf dist && rm -rf EduAnat2-*",
     "compile": "qx compile --target source && qx compile --target build",
     "setDate": "date > source/resource/eduAnat2/buildDate.txt",
     "deploy": "qx deploy --clean --out compiled/dist",
-    "dev": "qx compile --target source --watch --update-po-files",
-    "package": "npm run package-exe-deb-rpm && npm run package-bin && npm run zip",
-    "package-bin": "electron-packager --omit=dev --arch x64,arm64 --platform darwin,linux,mas,win32 --overwrite --prune=true --icon=icon.ico --azar=true compiled/dist/ EduAnat2",
-    "package-exe-deb-rpm": "electron-builder build -wl --config builder-effective-config.yaml",
-    "qooxdoo": "npm run setDate && qx package update && qx package install && npm run compile && npm run deploy && ./extra.sh",
-    "start": "electron .",
-    "updateAll": "rm -rf node_modules && git pull && npm install && npm run build",
-    "zip": "for i in ./EduAnat2-*; do zip -rqy \"dist/${i%/}.zip\" \"$i\"; done"
+    "dev": "npm run buildApps && tauri dev",
+    "qooxdoo": "npm run shim && npm run setDate && qx package update && qx package install && npm run compile && npm run deploy && ./extra.sh",
+    "shim": "node scripts/shim-build.js",
+    "tauri": "tauri"
   }
 }
