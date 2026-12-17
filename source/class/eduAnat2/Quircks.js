@@ -107,7 +107,11 @@ qx.Class.define("eduAnat2.Quircks", {
 		formatFile: "data/format.json",
 		getVersion: async function() {
 
-			return (await (await fetch('package.json')).json()).version
+			try {
+				return (await (await fetch('package.json')).json()).version
+			} catch (e) {
+				return "?";
+			}
 
 		},
 

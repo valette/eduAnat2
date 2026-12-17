@@ -1085,7 +1085,7 @@ qx.Class.define("eduAnat2.Container", {
 				var value = Math.pow(10, e.getData() / 40);
 				contrastLabel.setValue(this.tr("Contrast") + " : <b>" + value.toFixed(2) + "</b>");
 				if (this.__volumeAnat) {
-					this.__volumeAnat.getUserData('slices').forEach(function(volumeSlice) {
+					this.__volumeAnat.getSlices().forEach(function(volumeSlice) {
 						volumeSlice.setContrast(value);
 					});
 				}
@@ -1109,7 +1109,7 @@ qx.Class.define("eduAnat2.Container", {
 				var value = e.getData() / 100;
 				brightnessLabel.setValue(this.tr("Brightness") + " : <b>" + value.toFixed(2) + "</b>");
 				if (this.__volumeAnat) {
-					this.__volumeAnat.getUserData('slices').forEach(function(volumeSlice) {
+					this.__volumeAnat.getSlices().forEach(function(volumeSlice) {
 						volumeSlice.setBrightness((value - 0.5) * 2);
 					});
 				}
