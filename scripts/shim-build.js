@@ -59,29 +59,45 @@ async function buildAppShim() {
   return result.outputFiles[0].text;
 }
 
+// Debug aids ([probe], [texprobe], [render], [dtex], [fs] log lines) are ON
+// for local development by default.  Pass --release (or set EVOL_DEBUG=0) to
+// build the shim with them compiled out for distribution.
+function releaseMode() {
+  if (process.argv.indexOf("--release") !== -1) return true;
+  var ev = process.env.EVOL_DEBUG;
+  return ev === "0" || ev === "false";
+}
+
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   const appShim = await buildAppShim();
+  const debug = !releaseMode();
 
   const template = fs.readFileSync(TEMPLATE, "utf8");
   if (template.indexOf("__SHIM_APP_BUNDLE__") === -1) {
     throw new Error("preboot template missing __SHIM_APP_BUNDLE__ token");
   }
-  // Inject the esbuild bundle as a JSON string literal.  The token appears in
+  if (template.indexOf("__EVOL_DEBUG__") === -1) {
+    throw new Error("preboot template missing __EVOL_DEBUG__ token");
+  }
+  // Substitute the debug flag (0/1 literal) first, then inject the esbuild
+  // bundle as a JSON string literal.  The __SHIM_APP_BUNDLE__ token appears in
   // both the file's doc comment and at the injection site, so replace all.
-  const preboot = template.split("__SHIM_APP_BUNDLE__").join(JSON.stringify(appShim));
+  let preboot = template.split("__EVOL_DEBUG__").join(debug ? "1" : "0");
+  preboot = preboot.split("__SHIM_APP_BUNDLE__").join(JSON.stringify(appShim));
 
-  // Sanity check: the generated preboot must not still contain the token, and
+  // Sanity check: the generated preboot must not still contain the tokens, and
   // must be valid enough to pass a quick syntax check with node --check later.
-  if (preboot.indexOf("__SHIM_APP_BUNDLE__") !== -1) {
-    throw new Error("failed to inject app-shim bundle into preboot template");
+  if (preboot.indexOf("__SHIM_APP_BUNDLE__") !== -1 ||
+      preboot.indexOf("__EVOL_DEBUG__") !== -1) {
+    throw new Error("failed to substitute tokens into preboot template");
   }
 
   fs.writeFileSync(path.join(OUT_DIR, "app-shim.js"), appShim);
   fs.writeFileSync(path.join(OUT_DIR, "preboot.js"), preboot);
 
-  console.log("[shim-build] wrote:");
+  console.log("[shim-build] wrote (" + (debug ? "debug aids ON" : "debug aids OFF") + "):");
   console.log("  " + path.join(OUT_DIR, "app-shim.js") + " (" + (appShim.length / 1024).toFixed(0) + " KB)");
   console.log("  " + path.join(OUT_DIR, "preboot.js") + " (" + (preboot.length / 1024).toFixed(0) + " KB)");
 }

@@ -97,6 +97,8 @@
   // WebKitGTK does not, so on GPU-less machines the viewport goes black
   // with no error.  Log what the webview can actually create.
   (function () {
+    // debug aid: compiled out in release shims (__EVOL_DEBUG__ -> 0)
+    if (!__EVOL_DEBUG__) return;
     function noop() {}
     function probe() {
       try {
@@ -161,7 +163,9 @@
   // texture through the same .x-sampling shader desk-ui uses, and reads the
   // framebuffer back, so "upload rejected" vs "uploaded but not filterable"
   // vs "works" are distinguishable from the log alone.
+  // (debug aid: compiled out in release shims -- __EVOL_DEBUG__ -> 0)
   (function () {
+    if (!__EVOL_DEBUG__) return;
     function noop() {}
     function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
 
@@ -331,7 +335,9 @@
   // wraps the three.js renderer and, once a frame actually draws something,
   // reads the framebuffer back and logs what painted -- so "nothing drawn"
   // and "drawn but black" are distinguishable from logs alone.
+  // (debug aid: compiled out in release shims -- __EVOL_DEBUG__ -> 0)
   (function () {
+    if (!__EVOL_DEBUG__) return;
     function noop() {}
     function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
     function err(m) { try { tauriInvoke("log_console", { level: "error", message: m }, noop, noop); } catch (e) {} }
@@ -438,7 +444,12 @@
   // itself is replaced per slice via texture.image (desk/MPR/Slice.js).
   (function () {
     function noop() {}
-    function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
+    // The remap itself is functional and always active; only its log lines
+    // are gated by the __EVOL_DEBUG__ build flag (no-op in release shims).
+    function log(m) {
+      if (!__EVOL_DEBUG__) return;
+      try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {}
+    }
 
     // only the real webview matters (jsdom in shim-check has no WebKit UA)
     if (typeof window === "undefined" || typeof navigator === "undefined") return;
@@ -634,25 +645,29 @@
       throw e;
     }
     var out = new Uint8Array(req.response);
-    /* ---- debug aid: log binary reads (name, size, 2x32-bit hash) ---- */
-    try {
-      if (out && out.length >= 1024) {
-        var fname = String(p).split(/[\\/]/).pop();
-        // full-length rolling hash; cheap enough for the volume/mesh loads
-        var h1 = 0x9E3779B9, h2 = 0x85EBCA77;
-        for (var hi = 0; hi < out.length; hi++) {
-          h1 = Math.imul(h1 ^ out[hi], 2654435761);
-          h2 = Math.imul(h2 ^ out[hi], 1597334677);
+    /* ---- debug aid: log binary reads (name, size, 2x32-bit hash) ----
+       Gated by the __EVOL_DEBUG__ build flag; release shims skip the
+       full-length rolling hash entirely (it is O(file size)). */
+    if (__EVOL_DEBUG__) {
+      try {
+        if (out && out.length >= 1024) {
+          var fname = String(p).split(/[\\/]/).pop();
+          // full-length rolling hash; cheap enough for the volume/mesh loads
+          var h1 = 0x9E3779B9, h2 = 0x85EBCA77;
+          for (var hi = 0; hi < out.length; hi++) {
+            h1 = Math.imul(h1 ^ out[hi], 2654435761);
+            h2 = Math.imul(h2 ^ out[hi], 1597334677);
+          }
+          h1 = (h1 ^ (h1 >>> 13)) >>> 0;
+          h2 = (h2 ^ (h2 >>> 13)) >>> 0;
+          tauriInvoke("log_console", {
+            level: "info",
+            message: "[fs] read '" + fname + "' " + out.length + " bytes hash=" +
+              ("00000000" + h1.toString(16)).slice(-8) + ("00000000" + h2.toString(16)).slice(-8)
+          }, function () {}, function () {});
         }
-        h1 = (h1 ^ (h1 >>> 13)) >>> 0;
-        h2 = (h2 ^ (h2 >>> 13)) >>> 0;
-        tauriInvoke("log_console", {
-          level: "info",
-          message: "[fs] read '" + fname + "' " + out.length + " bytes hash=" +
-            ("00000000" + h1.toString(16)).slice(-8) + ("00000000" + h2.toString(16)).slice(-8)
-        }, function () {}, function () {});
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
     return out;
   }
 

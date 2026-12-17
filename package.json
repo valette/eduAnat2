@@ -49,7 +49,9 @@
     "deploy": "qx deploy --clean --out compiled/dist",
     "dev": "npm run buildApps && tauri dev",
     "qooxdoo": "npm run shim && npm run setDate && qx package update && qx package install && npm run compile && npm run deploy && ./extra.sh",
+    "qooxdoo:release": "npm run shim:release && npm run setDate && qx package update && qx package install && npm run compile && npm run deploy && ./extra.sh",
     "shim": "node scripts/shim-build.js",
+    "shim:release": "node scripts/shim-build.js --release",
     "tauri": "tauri"
   }
 }
