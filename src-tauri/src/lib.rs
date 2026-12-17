@@ -58,10 +58,14 @@ fn file_path_to_string(file: tauri_plugin_dialog::FilePath) -> String {
     file.to_string()
 }
 
-/// Show the main window once the qooxdoo app reports itself ready.
+/// Show the main window once the qooxdoo app reports itself ready, and close
+/// the splash window (mirrors the Electron-era native splash screen).
 #[tauri::command]
 fn qx_ready(app: tauri::AppHandle) {
     eprintln!("[eduAnat2] qx_ready invoked - qooxdoo app booted, showing window");
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
@@ -298,6 +302,9 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(30));
+                if let Some(splash) = handle.get_webview_window("splash") {
+                    let _ = splash.close();
+                }
                 if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.show();
                 }
