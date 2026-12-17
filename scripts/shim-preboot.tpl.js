@@ -428,12 +428,14 @@
   // worked); WebKitGTK follows the spec.  Probe verdict on this machine:
   //   A LUMINANCE texStorage2D        -> INVALID_ENUM  (never uploaded)
   //   C R32F + LINEAR (filterable?)   -> uploaded but samples BLACK
-  //   D R32F + NEAREST                -> 63/64 nonblack  <-- use this
-  //   E R16F + LINEAR (half-float)    -> 63/64 nonblack  (needs f32->f16)
-  // So: remap LuminanceFormat -> RedFormat (R32F) and clamp float textures to
-  // NearestFilter -- drop linear interpolation for now (user decision), keep
-  // the raw Float32Array untouched.  Property accessors, not a constructor
-  // hook, because every relevant field is assigned after construction.
+  //   D R32F + NEAREST                -> 63/64 nonblack  (no smoothing)
+  //   E R16F + LINEAR (half-float)    -> 63/64 nonblack  <-- chosen path
+  // So: remap LuminanceFormat -> RedFormat and FloatType -> HalfFloatType,
+  // converting the voxel data Float32Array -> Uint16Array half floats at
+  // texture upload.  R16F is a sized, WebGL2-filterable format, so LINEAR
+  // interpolation keeps working.  Property accessors, not a constructor hook,
+  // because every relevant field is assigned after construction, and the data
+  // itself is replaced per slice via texture.image (desk/MPR/Slice.js).
   (function () {
     function noop() {}
     function log(m) { try { tauriInvoke("log_console", { level: "info", message: m }, noop, noop); } catch (e) {} }
@@ -459,7 +461,7 @@
         if (!hasWebGL2()) { clearInterval(timer); return; }  // WebGL1: leave untouched
         patchDataTexture(THREE.DataTexture.prototype, THREE);
         clearInterval(timer);
-        log("[dtex] float-slice DataTexture remap installed (Luminance->Red/R32F, Float->NEAREST)");
+        log("[dtex] float-slice DataTexture remap installed (Luminance->Red, Float->R16F/half, LINEAR kept)");
       } catch (e) {}
     }, 250);
 
@@ -468,10 +470,9 @@
       proto.__eduAnatDtexPatched = true;
 
       var FLOAT = THREE.FloatType;
+      var HALF = THREE.HalfFloatType;
       var LUM = THREE.LuminanceFormat;
       var RED = THREE.RedFormat;
-      var NEAREST = THREE.NearestFilter;
-      var LINEAR = THREE.LinearFilter;
       var logsLeft = 3;
 
       function note(t, why) {
@@ -479,6 +480,36 @@
           logsLeft--;
           log("[dtex] remapped texture: " + why + " (id=" + (t.id !== undefined ? t.id : "?") + ")");
         }
+      }
+
+      // IEEE-754 binary32 -> binary16, as DataUtils.toHalfFloat (bit-twiddling,
+      // this is the exact path probe E validated on this webview).
+      function toHalf(src) {
+        var n = src.length;
+        var out = new Uint16Array(n);
+        var f = new Float32Array(1);
+        var u = new Uint32Array(f.buffer);
+        for (var i = 0; i < n; i++) {
+          f[0] = src[i];
+          var x = u[0];
+          var sign = (x >>> 16) & 0x8000;
+          var exp = (x >>> 23) & 0xff;
+          var mant = x & 0x7fffff;
+          if (exp === 0xff) {                       // +/-inf, NaN
+            out[i] = sign | 0x7c00 | (mant ? 0x200 : 0);
+            continue;
+          }
+          exp = exp - 127 + 15;
+          if (exp >= 0x1f) { out[i] = sign | 0x7c00; continue; }  // overflow -> inf
+          if (exp <= 0) {                          // subnormal / underflow -> 0
+            if (exp < -10) { out[i] = sign; continue; }
+            mant |= 0x800000;
+            out[i] = sign | (mant >>> (14 - exp));
+            continue;
+          }
+          out[i] = sign | (exp << 10) | (mant >> 13);
+        }
+        return out;
       }
 
       // format: LuminanceFormat has no sized WebGL2 internal format -> RedFormat
@@ -493,42 +524,69 @@
         }
       });
 
-      // minFilter / magFilter: R32F is not filterable in WebGL2, so LINEAR on a
-      // float texture samples black; clamp float textures to NEAREST.
+      // minFilter / magFilter: pass through unchanged.  LINEAR is legal once the
+      // texture is R16F; only a non-converted FloatType texture would be
+      // non-filterable, and the image setter below guarantees conversion.
       Object.defineProperty(proto, "minFilter", {
         configurable: true,
         get: function () {
-          return this._evolMin !== undefined ? this._evolMin : LINEAR;
+          return this._evolMin !== undefined ? this._evolMin : THREE.LinearFilter;
         },
         set: function (v) {
-          if (this._evolTyp === FLOAT) v = NEAREST;
           this._evolMin = v;
         }
       });
       Object.defineProperty(proto, "magFilter", {
         configurable: true,
         get: function () {
-          return this._evolMag !== undefined ? this._evolMag : LINEAR;
+          return this._evolMag !== undefined ? this._evolMag : THREE.LinearFilter;
         },
         set: function (v) {
-          if (this._evolTyp === FLOAT) v = NEAREST;
           this._evolMag = v;
         }
       });
 
-      // type: track FloatType and clamp filters retroactively, since desk-ui
-      // assigns filters *before* type (Slice.js:124-125).
+      // type: a texture desk-ui declares FloatType is presented to three.js as
+      // HalfFloatType so R16F gets uploaded -- but only once its image data has
+      // actually been converted (UploadTypeGuard).  If desk-ui later flips the
+      // texture back to e.g. UnsignedByteType (its RGB path), we follow along
+      // and stop converting.
       Object.defineProperty(proto, "type", {
         configurable: true,
         get: function () {
+          if (this._evolTyp === FLOAT && this._evolHalfReady) return HALF;
           return this._evolTyp !== undefined ? this._evolTyp : THREE.UnsignedByteType;
         },
         set: function (v) {
           this._evolTyp = v;
-          if (v === FLOAT) {
-            if (this._evolMin !== NEAREST) { this._evolMin = NEAREST; note(this, "Filter->NEAREST"); }
-            if (this._evolMag !== NEAREST) { this._evolMag = NEAREST; note(this, "Filter->NEAREST"); }
+          if (v !== FLOAT) this._evolHalfReady = false;
+          if (v === FLOAT && this._evolImg && this._evolImg.data instanceof Float32Array) {
+            this._evolImg.data = toHalf(this._evolImg.data);
+            this._evolHalfReady = true;
+            note(this, "data->half, typed as R16F");
           }
+        }
+      });
+
+      // image: desk-ui replaces texture.image per slice (Slice.js:1245).  When
+      // the texture is a float slice, convert the arriving Float32Array in
+      // place so three.js never sees float data alongside HALF_FLOAT.
+      Object.defineProperty(proto, "image", {
+        configurable: true,
+        get: function () {
+          return this._evolImg !== undefined ? this._evolImg : null;
+        },
+        set: function (v) {
+          if (v && v.data !== undefined && this._evolTyp === FLOAT) {
+            if (v.data instanceof Float32Array) {
+              v = { data: toHalf(v.data), width: v.width, height: v.height };
+              this._evolHalfReady = true;
+              note(this, "image converted f32->f16");
+            } else {
+              this._evolHalfReady = false;   // RGB / byte data: report true type
+            }
+          }
+          this._evolImg = v;
         }
       });
     }
