@@ -238,8 +238,8 @@ cd src-tauri && cargo build          cd src-tauri && npx tauri build
 |---|---|
 | `npm run shim` | build dev shim (debug aids ON) |
 | `npm run shim:release` | build release shim (debug aids OFF) |
-| `npm run compile` | `qx compile --target source` + `qx compile --target build` |
-| `npm run deploy` | `qx deploy --clean --out compiled/dist` (bare, **no** `extra.sh`) |
+| `npm run compile` | `qx-rs compile --target source` + `qx-rs compile --target build` (fallback: `npm run compile:qx`) |
+| `npm run deploy` | `qx-rs deploy --clean --out compiled/dist` (bare, **no** `extra.sh`; fallback: `npm run deploy:qx`) |
 | `npm run qooxdoo` | full dev chain: shim + setDate + qx package + compile + deploy + `extra.sh` |
 | `npm run qooxdoo:release` | same with `shim:release` |
 | `npm run build` | clean + buildApps(qooxdoo) + `tauri build` — **note: debug shim**, use `qooxdoo:release` + `tauri build` for release bundles |
