@@ -120,7 +120,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: tauri
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
