@@ -229,9 +229,15 @@ qx.Class.define("eduAnat2.Quircks", {
 			var remote = require( rem );
 			var webContents = remote.getCurrentWebContents();
 			var image = await webContents.capturePage(rect);
+			var now = new Date();
+			var pad = function(n) { return String(n).padStart(2, '0'); };
+			var defaultName = 'eduanat2-' +
+				now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
+				'_' + pad(now.getHours()) + '-' + pad(now.getMinutes()) + '-' + pad(now.getSeconds()) +
+				'.png';
 			var dialog = remote.dialog;
 			var fn = await dialog.showSaveDialog({
-				defaultPath: 'capture.png',
+				defaultPath: defaultName,
 				filters: [{
 					name: 'Image',
 					extensions: ['png']

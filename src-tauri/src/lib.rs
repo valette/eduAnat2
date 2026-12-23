@@ -109,8 +109,30 @@ async fn show_save_dialog(
     if let Some(t) = title.as_deref().filter(|t| !t.is_empty()) {
         builder = builder.set_title(t);
     }
+    let mut dir_set = false;
     if let Some(dp) = default_path.as_deref().filter(|d| !d.is_empty()) {
-        builder = builder.set_file_name(dp);
+        let p = std::path::Path::new(dp);
+        if let Some(parent) = p.parent().filter(|par| !par.as_os_str().is_empty()) {
+            builder = builder.set_directory(parent);
+            dir_set = true;
+        }
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(dp);
+        builder = builder.set_file_name(name);
+    }
+    if !dir_set {
+        let default_dir = app
+            .path()
+            .picture_dir()
+            .or_else(|_| app.path().desktop_dir())
+            .or_else(|_| app.path().home_dir())
+            .ok();
+        if let Some(dir) = default_dir {
+            builder = builder.set_directory(dir);
+        }
     }
     let builder = apply_filters(builder, filters);
     builder.blocking_save_file().map(file_path_to_string)

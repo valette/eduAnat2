@@ -35,3 +35,4 @@ REG["ace-builds/src-noconflict/mode-python"] = require("ace-builds/src-noconflic
 REG["ace-builds/src-noconflict/theme-eclipse"] = require("ace-builds/src-noconflict/theme-eclipse");
 REG["ace-builds/src-noconflict/ext-searchbox"] = require("ace-builds/src-noconflict/ext-searchbox");
 REG["ace-builds/src-noconflict/ext-language_tools"] = require("ace-builds/src-noconflict/ext-language_tools");
+REG["html-to-image"] = require("html-to-image");

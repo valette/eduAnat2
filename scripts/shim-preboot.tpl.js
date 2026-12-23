@@ -995,7 +995,7 @@
     return new Promise(function (res) {
       tauriInvoke("show_save_dialog", {
         title: opts && opts.title || "",
-        default_path: opts && opts.defaultPath || "",
+        defaultPath: opts && opts.defaultPath || "",
         filters: serializeFilters(opts && opts.filters)
       }, function (fp) {
         if (typeof fp === "string" && fp.indexOf("file://") === 0) {
@@ -1152,13 +1152,53 @@
     return out;
   }
 
+  function cropCanvas(src, rect, viewW, viewH) {
+    var x = rect && rect.x !== undefined ? rect.x : (rect && rect.left) || 0;
+    var y = rect && rect.y !== undefined ? rect.y : (rect && rect.top) || 0;
+    var w = Math.max(1, Math.round((rect && rect.width) || (rect && rect.w) || 0));
+    var h = Math.max(1, Math.round((rect && rect.height) || (rect && rect.h) || 0));
+    var sx = src.width / (viewW || src.width);
+    var sy = src.height / (viewH || src.height);
+    var out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    var ctx = out.getContext("2d");
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(src, x * sx, y * sy, w * sx, h * sy, 0, 0, w, h);
+    return out;
+  }
+
   function capturePageImpl(rect) {
     ensurePreserveDrawingBuffer();
     return new Promise(function (resolve) {
       requestAnimationFrame(function () {
+        var reg = rect && (rect.width || rect.height || rect.w || rect.h) ?
+          rect : { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+        var hti = registry["html-to-image"];
+        if (hti && typeof hti.toCanvas === "function" && document.body) {
+          hti.toCanvas(document.body, {
+            pixelRatio: window.devicePixelRatio || 1,
+            skipFonts: true,
+            cacheBust: false
+          }).then(function (fullCanvas) {
+            var viewW = document.documentElement.clientWidth || window.innerWidth;
+            var viewH = document.documentElement.clientHeight || window.innerHeight;
+            var cropped = cropCanvas(fullCanvas, reg, viewW, viewH);
+            resolve({ toPNG: function () { return canvasToPngBytes(cropped); } });
+          }).catch(function (e) {
+            console.warn("[eduAnat2 shim] html-to-image failed, falling back to canvas-only capture:", e);
+            try {
+              var canvas = snapshotRegion(reg);
+              resolve({ toPNG: function () { return canvasToPngBytes(canvas); } });
+            } catch (e2) {
+              console.warn("[eduAnat2 shim] capturePage failed:", e2);
+              resolve({ toPNG: function () { return new Uint8Array(0); } });
+            }
+          });
+          return;
+        }
         try {
-          var reg = rect && (rect.width || rect.height || rect.w || rect.h) ?
-            rect : { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
           var canvas = snapshotRegion(reg);
           resolve({ toPNG: function () { return canvasToPngBytes(canvas); } });
         } catch (e) {
