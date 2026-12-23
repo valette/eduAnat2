@@ -33,7 +33,7 @@
     "numeric": "^1.2.6",
     "operative": "^0.4.6",
     "papaya-viewer": "1.0.1455",
-    "qx-rs": "^0.1.8",
+    "qx-rs": "^0.1.9",
     "random-js": "2.1.0",
     "socket.io-client": "4.8.4",
     "three": "0.188.0",
