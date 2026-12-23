@@ -1,6 +1,6 @@
 [package]
 name = "edu-anat-2"
-version = "3.0.1"
+version = "4.0.0"
 description = "EduAnat2 — 3D visualization tool for teaching neurosciences and anatomy"
 authors = [
   "Sébastien Valette <sebastien.valette@creatis.insa-lyon.fr>",

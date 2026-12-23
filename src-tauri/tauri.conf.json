@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "EduAnat2",
   "mainBinaryName": "EduAnat2",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "identifier": "fr.creatis.eduanat2",
   "build": {
     "frontendDist": "../compiled/dist"
