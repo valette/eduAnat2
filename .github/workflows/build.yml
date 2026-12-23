@@ -54,18 +54,73 @@ jobs:
       - name: Build the Tauri app
         run: npm run tauri build
 
-      - name: Upload bundles
+      - name: Upload Linux AppImage
+        if: matrix.platform == 'ubuntu-22.04'
         uses: actions/upload-artifact@v7
         with:
-          name: EduAnat2-${{ matrix.platform }}
-          path: |
-            src-tauri/target/release/bundle/**/*
-          if-no-files-found: error
+          name: EduAnat2-linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload Linux deb
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EduAnat2-linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload Linux rpm
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EduAnat2-linux-rpm
+          path: src-tauri/target/release/bundle/rpm/*.rpm
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload macOS dmg
+        if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EduAnat2-macos-dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload macOS app bundle
+        if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EduAnat2-macos-app
+          path: src-tauri/target/release/bundle/macos/*.app.tar.gz
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload Windows MSI
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EduAnat2-windows-msi
+          path: src-tauri/target/release/bundle/msi/*.msi
+          compression-level: 0
+          if-no-files-found: warn
+
+      - name: Upload Windows NSIS installer
+        if: matrix.platform == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EduAnat2-windows-nsis
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          compression-level: 0
+          if-no-files-found: warn
 
   release:
     name: Publish GitHub Release
     needs: tauri
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -91,6 +146,10 @@ jobs:
             -name "*.zip" \
           \) -exec cp {} release-assets/ \;
           ls -la release-assets/
+          if [ -z "$(ls -A release-assets)" ]; then
+            echo "::error::No release assets found!"
+            exit 1
+          fi
 
       - name: Create or update GitHub Release
         env:
@@ -98,11 +157,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="EduAnat2 ${TAG}"
+            EXTRA_ARGS=(--generate-notes)
+          else
+            TAG="latest"
+            TITLE="EduAnat2 Latest Build"
+            EXTRA_ARGS=(--prerelease --target "${GITHUB_SHA}" --notes "Rolling build from \`master\` (${GITHUB_SHA}).")
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [ "${TAG}" = "latest" ]; then
+              gh release edit "${TAG}" --title "${TITLE}" --target "${GITHUB_SHA}" --notes "Rolling build from \`master\` (${GITHUB_SHA})."
+            fi
             gh release upload "${TAG}" release-assets/* --clobber
           else
             gh release create "${TAG}" release-assets/* \
-              --title "EduAnat2 ${TAG}" \
-              --generate-notes
+              --title "${TITLE}" \
+              "${EXTRA_ARGS[@]}"
           fi
