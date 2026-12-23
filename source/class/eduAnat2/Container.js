@@ -786,6 +786,10 @@ qx.Class.define("eduAnat2.Container", {
 					if (!sliceView) {
 
 						if (sButton) sButton.destroy();
+						// Re-render all MPR views and the 3D view on unmaximize: WebKitGTK clears
+						// WebGL buffers for hidden/reparented canvases when no resize occurs.
+						MPR.render();
+						meshViewer.render();
 						return;
 
 					}

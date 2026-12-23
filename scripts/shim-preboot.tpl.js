@@ -42,6 +42,20 @@
       if (typeof a === "string") return a;
       if (typeof a === "undefined") return "undefined";
       if (a === null) return "null";
+      if (
+        a instanceof Error ||
+        (a && typeof a === "object" && (
+          typeof a.stack === "string" ||
+          Object.prototype.toString.call(a) === "[object Error]" ||
+          Object.prototype.toString.call(a) === "[object DOMException]"
+        ))
+      ) {
+        var header = (a.name ? a.name + ": " : "") + (a.message || "");
+        if (a.stack) {
+          return (header && a.stack.indexOf(header) !== 0) ? (header + "\n" + a.stack) : a.stack;
+        }
+        return header || String(a);
+      }
       try {
         return JSON.stringify(a);
       } catch (e) {
@@ -984,6 +998,9 @@
         default_path: opts && opts.defaultPath || "",
         filters: serializeFilters(opts && opts.filters)
       }, function (fp) {
+        if (typeof fp === "string" && fp.indexOf("file://") === 0) {
+          fp = decodeURIComponent(fp.slice(7));
+        }
         if (!fp) res({ canceled: true, filePath: undefined });
         else res({ canceled: false, filePath: fp });
       }, function (err) {
@@ -1037,19 +1054,57 @@
   }
 
   /* -------------------------------------------------------------- capture */
-  function ensurePreserveDrawingBuffer() {
-    var THREE = window.THREE;
-    if (!THREE || typeof THREE.WebGLRenderer !== "function") return;
-    if (THREE.WebGLRenderer.__evolPreservePatched) return;
+  function makePreservedThree(THREE) {
+    if (!THREE || typeof THREE.WebGLRenderer !== "function") return THREE;
+    if (THREE.WebGLRenderer.__evolPreservePatched) return THREE;
     var Base = THREE.WebGLRenderer;
     function PreservedRenderer(options) {
-      var inst = new Base(Object.assign({}, options || {}, { preserveDrawingBuffer: true }));
-      return inst;
+      return new Base(Object.assign({}, options || {}, { preserveDrawingBuffer: true }));
     }
     PreservedRenderer.prototype = Base.prototype;
-    THREE.WebGLRenderer = PreservedRenderer;
-    THREE.WebGLRenderer.__evolPreservePatched = true;
+    PreservedRenderer.__evolPreservePatched = true;
+    try {
+      var desc = Object.getOwnPropertyDescriptor(THREE, "WebGLRenderer");
+      if (!desc || desc.writable || desc.set) {
+        THREE.WebGLRenderer = PreservedRenderer;
+        return THREE;
+      }
+    } catch (e) {}
+    // three@0.188+ exposes an ESM namespace object with readonly properties;
+    // wrap it with Object.create so WebGLRenderer is overridden and AddLibs
+    // can still attach loader/control properties onto the extensible wrapper.
+    return Object.create(THREE, {
+      WebGLRenderer: { value: PreservedRenderer, enumerable: true, configurable: true, writable: true }
+    });
   }
+
+  function ensurePreserveDrawingBuffer() {
+    if (!window.THREE) return;
+    var wrapped = makePreservedThree(window.THREE);
+    if (wrapped !== window.THREE) window.THREE = wrapped;
+  }
+
+  // Patch THREE.WebGLRenderer synchronously the moment desk.core.AddLibs sets
+  // window.THREE, so every renderer is created with preserveDrawingBuffer:true
+  // (otherwise capturePageImpl reads cleared/black WebGL buffers).
+  (function watchThreeForPreserve() {
+    if (typeof window === "undefined") return;
+    if (window.THREE) {
+      ensurePreserveDrawingBuffer();
+      return;
+    }
+    try {
+      var _three;
+      Object.defineProperty(window, "THREE", {
+        configurable: true,
+        enumerable: true,
+        get: function () { return _three; },
+        set: function (val) {
+          _three = makePreservedThree(val);
+        }
+      });
+    } catch (e) {}
+  })();
 
   function canvasToPngBytes(canvas) {
     var url = canvas.toDataURL("image/png");
@@ -1080,7 +1135,19 @@
       var rx = Math.min(x + w, r.right);
       var ry = Math.min(y + h, r.bottom);
       if (rx <= ix || ry <= iy || !cv.width || !cv.height) continue;
-      ctx.drawImage(cv, ix - r.left, iy - r.top, rx - ix, ry - iy, ix - x, iy - y, rx - ix, ry - iy);
+      var sx = cv.width / (r.width || cv.width);
+      var sy = cv.height / (r.height || cv.height);
+      ctx.drawImage(
+        cv,
+        (ix - r.left) * sx,
+        (iy - r.top) * sy,
+        (rx - ix) * sx,
+        (ry - iy) * sy,
+        ix - x,
+        iy - y,
+        rx - ix,
+        ry - iy
+      );
     }
     return out;
   }
@@ -1174,6 +1241,13 @@
     }
   } catch (e) {
     console.error("[eduAnat2 shim] failed to evaluate app-shim bundle:", e);
+  }
+
+  // Tell desk-web / desk-ui 3.10+ to run in offline/static mode (no Socket.IO
+  // server exists in Tauri; without desk_startup_script, deskWeb.Actions.connect()
+  // falls through to __initNode() and hangs initAsync() on the splash screen).
+  if (typeof window.desk_startup_script === "undefined") {
+    window.desk_startup_script = "";
   }
 
   window.require = function (id) { return hostRequire(id); };

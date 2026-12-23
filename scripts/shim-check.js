@@ -231,6 +231,16 @@ async function main() {
   if (captured[3] !== "https://example.org/data.json") fail("XHR https URL must pass through: got " + captured[3]);
   else ok("XHR https URL passes through");
 
+  // Error serialization in console forwarding must preserve message/stack (not "{}").
+  invoked.length = 0;
+  win.console.warn(new win.Error("test-boom"));
+  const logCall = invoked.find((c) => c[0] === "log_console" && c[1] && c[1].level === "warn");
+  if (!logCall || !String(logCall[1].message).includes("test-boom")) {
+    fail("console.warn(Error) did not preserve error message: " + JSON.stringify(logCall));
+  } else {
+    ok("console.warn(Error) forwards message/stack");
+  }
+
   console.log("done");
   win.close();
 }

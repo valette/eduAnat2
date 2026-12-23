@@ -51,7 +51,46 @@ qx.Class.define("eduAnat2.Application", {
 
 				require( "xss" );
 
+				// desk-ui 3.9.0 creates a desk.FileBrowser inside its first
+				// changeReady listener, which triggers desk.Actions.execute
+				// before initAsync()'s resolver runs. In offline Tauri mode
+				// (no backend, no desk-base, no actions cache), __socket is
+				// null and execute() throws synchronously, aborting changeReady
+				// dispatch and leaving the app stuck on the splash screen.
+				const origExecute = desk.Actions.execute;
+				desk.Actions.execute = function (params, options, callback, context) {
+					try {
+						return origExecute.apply(this, arguments);
+					} catch (err) {
+						if (!desk.Actions.getEngine() && !desk.Actions.getInstance().getSocket()) {
+							if (typeof options === "function") {
+								context = callback;
+								callback = options;
+							}
+							if (typeof callback === "function") {
+								if (params && params.action === "ls") {
+									setTimeout(() => callback.call(context, null, { stdout: "[]" }), 0);
+								} else {
+									setTimeout(() => callback.call(context, err), 0);
+								}
+							}
+							return null;
+						}
+						throw err;
+					}
+				};
+
 				await desk.Actions.initAsync();
+
+				// desk-ui 3.9.0's AddLibs unwraps chroma-js via subField "default"
+				// (Browserify/Babel ESM interop). With qx-rs (Rolldown), chroma-js
+				// resolves its CJS export directly (no .default), leaving window.chroma
+				// undefined. Restore it via AddLibs's setter if missing.
+				if ( !window.chroma ) {
+					const chromaMod = require( "chroma-js" );
+					window.chroma = chromaMod.default || chromaMod;
+				}
+
 				eduAnat2.Quircks.getInstance();
 //				THREE.useWebGL1 = true;
 

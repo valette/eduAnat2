@@ -298,6 +298,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("evol", handle_evol_scheme)
         .setup(|app| {
+            #[cfg(debug_assertions)]
+            if std::env::var("EDUANAT2_DEVTOOLS").as_deref() != Ok("0") {
+                if let Some(window) = app.get_webview_window("main") {
+                    window.open_devtools();
+                }
+            }
+
             // Safety net: reveal the window even if `qx-ready` never fires.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
